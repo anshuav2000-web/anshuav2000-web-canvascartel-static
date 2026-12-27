@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Loader2, LockKeyhole } from 'lucide-react';
 import { toast } from 'sonner';
@@ -8,32 +8,66 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { supabase } from '@/integrations/supabase/client';
 
+const hasRecoveryParams = () => {
+  const hash = new URLSearchParams(window.location.hash.slice(1));
+  const search = new URLSearchParams(window.location.search);
+  return (
+    hash.get('type') === 'recovery' ||
+    search.get('type') === 'recovery' ||
+    !!search.get('code') ||
+    !!search.get('token_hash')
+  );
+};
+
 export default function ResetPassword() {
   const navigate = useNavigate();
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [recoveryVerified, setRecoveryVerified] = useState(
-    () => new URLSearchParams(window.location.hash.slice(1)).get('type') === 'recovery',
-  );
+  const [checking, setChecking] = useState(true);
+  const [recoveryVerified, setRecoveryVerified] = useState(hasRecoveryParams);
 
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY') setRecoveryVerified(true);
+    let mounted = true;
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecoveryVerified(true);
+        setChecking(false);
+        return;
+      }
+      // After OTP verify or PKCE code exchange the user has a valid session.
+      if (session && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION')) {
+        setRecoveryVerified(true);
+      }
+      if (event === 'INITIAL_SESSION') {
+        setChecking(false);
+      }
     });
 
-    return () => subscription.unsubscribe();
+    // Fallback: if we already have a session (e.g. navigated here after OTP verify), allow reset.
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!mounted) return;
+      if (session) setRecoveryVerified(true);
+      setChecking(false);
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     if (!recoveryVerified) {
-      toast.error('Open the password reset link from your email to continue.');
+      toast.error('Open the password reset link from your email, or verify with a code on the sign-in page.');
       return;
     }
-    if (password.length < 6) {
-      toast.error('Password must be at least 6 characters.');
+    if (password.length < 12) {
+      toast.error('Password must be at least 12 characters.');
       return;
     }
     if (password !== confirmPassword) {
@@ -44,7 +78,7 @@ export default function ResetPassword() {
     setLoading(true);
     const { error } = await supabase.auth.updateUser({ password });
     if (error) {
-      toast.error('Unable to update your password. Request a new reset link and try again.');
+      toast.error('Unable to update your password. Request a new reset link/code and try again.');
       setLoading(false);
       return;
     }
@@ -66,11 +100,15 @@ export default function ResetPassword() {
             <CardDescription>
               {recoveryVerified
                 ? 'Choose a new password for your account.'
-                : 'Use the password reset link sent to your email to continue.'}
+                : 'Use the password reset link from your email, or verify with a code on the sign-in page.'}
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {recoveryVerified ? (
+            {checking ? (
+              <div className="flex justify-center py-6">
+                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+              </div>
+            ) : recoveryVerified ? (
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div className="space-y-2">
                   <Label htmlFor="new-password">New password</Label>
@@ -78,7 +116,7 @@ export default function ResetPassword() {
                     id="new-password"
                     type="password"
                     autoComplete="new-password"
-                    minLength={6}
+                    minLength={12}
                     required
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
@@ -91,7 +129,7 @@ export default function ResetPassword() {
                     id="confirm-password"
                     type="password"
                     autoComplete="new-password"
-                    minLength={6}
+                    minLength={12}
                     required
                     value={confirmPassword}
                     onChange={(event) => setConfirmPassword(event.target.value)}
@@ -103,9 +141,14 @@ export default function ResetPassword() {
                 </Button>
               </form>
             ) : (
-              <p className="text-center text-sm text-muted-foreground">
-                Request another link from the sign-in page if your email link has expired.
-              </p>
+              <div className="space-y-3 text-center">
+                <p className="text-sm text-muted-foreground">
+                  Request a reset link or code from the sign-in page if your email link has expired or points to the wrong address.
+                </p>
+                <Button asChild variant="outline" className="w-full">
+                  <Link to="/auth">Get a reset link or code</Link>
+                </Button>
+              </div>
             )}
             <div className="mt-6 text-center">
               <Button asChild variant="link">
