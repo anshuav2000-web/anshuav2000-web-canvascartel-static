@@ -9,7 +9,6 @@ import { DynamicFavicon } from "@/components/DynamicFavicon";
 import { DynamicMeta } from "@/components/DynamicMeta";
 import { GoogleAnalytics } from "@/components/GoogleAnalytics";
 import { ScrollToTop } from "@/components/ScrollToTop";
-import { PageLoader } from "@/components/PageLoader";
 import Index from "./pages/Index";
 import About from "./pages/About";
 import Services from "./pages/Services";
@@ -39,7 +38,9 @@ import PopupOffersAdmin from "./pages/admin/PopupOffers";
 import LoadingPageAdmin from "./pages/admin/LoadingPage";
 import LogoAdmin from "./pages/admin/Logo";
 import WebhookSettingsAdmin from "./pages/admin/WebhookSettings";
+import EnvironmentIntegrationsAdmin from "./pages/admin/EnvironmentIntegrations";
 import SitemapRobotsAdmin from "./pages/admin/SitemapRobots";
+import LinkPreviewManagerAdmin from "./pages/admin/LinkPreviewManager";
 import ApplicationsAdmin from "./pages/admin/Applications";
 import CareerSettingsAdmin from "./pages/admin/CareerSettings";
 import JobOpeningsAdmin from "./pages/admin/JobOpenings";
@@ -66,7 +67,6 @@ const App = () => (
         <DynamicFavicon />
         <BrowserRouter>
           <ScrollToTop />
-          <PageLoader />
           <DynamicMeta />
           <GoogleAnalytics />
           <Routes>
@@ -197,6 +197,14 @@ const App = () => (
               }
             />
             <Route
+              path="/admin/environment-integrations"
+              element={
+                <ProtectedRoute requireAdmin>
+                  <EnvironmentIntegrationsAdmin />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/admin/webhook-settings"
               element={
                 <ProtectedRoute requireAdmin>
@@ -209,6 +217,14 @@ const App = () => (
               element={
                 <ProtectedRoute requireAdmin>
                   <SitemapRobotsAdmin />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/link-previews"
+              element={
+                <ProtectedRoute requireAdmin>
+                  <LinkPreviewManagerAdmin />
                 </ProtectedRoute>
               }
             />
