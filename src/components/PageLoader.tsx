@@ -1,6 +1,7 @@
-import { useEffect, useState, useRef } from "react";
+﻿import { useEffect, useState, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { useTheme } from "next-themes";
+import brandLogo from "@/assets/brand-logo.png";
 import { 
   useSiteContent, 
   BrandingContent, 
@@ -14,8 +15,8 @@ export const PageLoader = () => {
   const [isVisible, setIsVisible] = useState(false);
   const location = useLocation();
   const { resolvedTheme } = useTheme();
-  const { data: branding, isLoading: isBrandingLoading } = useSiteContent<BrandingContent>('branding');
-  const { data: loadingSettings, isLoading: isSettingsLoading } = useSiteContent<LoadingPageContent>('loading-page');
+  const { data: branding } = useSiteContent<BrandingContent>('branding');
+  const { data: loadingSettings } = useSiteContent<LoadingPageContent>('loading-page');
   
   // Track previous path to prevent double-render on same route
   const prevPathRef = useRef<string | null>(null);
@@ -27,59 +28,67 @@ export const PageLoader = () => {
   
   // Determine which logo to show based on settings and theme
   const getDisplayLogoUrl = () => {
-    if (isSettingsLoading) return '';
-    
     // If custom loading logo is enabled, use it (no theme variant for custom loading logo)
     if (settings.useCustomLogo && settings.customLogoUrl) {
       return settings.customLogoUrl;
     }
-    
+
     // Otherwise use branding logo with theme awareness
     if (isDark && branding?.logoUrlDark) {
       return branding.logoUrlDark;
     }
-    return branding?.logoUrl || '';
+    if (branding?.logoUrl) return branding.logoUrl;
+
+    // Project default logo (bundled)
+    return brandLogo;
   };
-  
+
   const displayLogoUrl = getDisplayLogoUrl();
+
+  // If loading screen is disabled in settings, make sure it never stays visible.
+  useEffect(() => {
+    if (!settings.enabled) {
+      setIsLoading(false);
+      setIsVisible(false);
+    }
+  }, [settings.enabled]);
 
   useEffect(() => {
     // Don't show loader if disabled
     if (!settings.enabled) return;
-    
-    // Skip initial mount to prevent flash on first load
-    if (isInitialMount.current) {
-      isInitialMount.current = false;
-      prevPathRef.current = location.pathname;
-      return;
-    }
-    
+
     // Skip if the path hasn't actually changed (prevents double render)
-    if (prevPathRef.current === location.pathname) {
+    if (!isInitialMount.current && prevPathRef.current === location.pathname) {
       return;
     }
-    
+
+    isInitialMount.current = false;
     prevPathRef.current = location.pathname;
 
-    // Show loader on route change
+    const duration = Number.isFinite(settings.duration) ? Number(settings.duration) : defaultLoadingPageContent.duration;
+
+    // Show loader on initial load and route changes
     setIsLoading(true);
     setIsVisible(true);
 
     // Hide loader after configured duration
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
       setIsLoading(false);
-    }, settings.duration);
+    }, duration);
 
     // Remove from DOM after animation
-    const hideTimer = setTimeout(() => {
+    const hideTimer = window.setTimeout(() => {
       setIsVisible(false);
-    }, settings.duration + 200);
+    }, duration + 200);
 
     return () => {
-      clearTimeout(timer);
-      clearTimeout(hideTimer);
+      window.clearTimeout(timer);
+      window.clearTimeout(hideTimer);
     };
-  }, [location.pathname, settings.enabled, settings.duration]);
+    // Intentionally keyed only by pathname: site_content settings load async and
+    // must not clear the hide timers mid-flight (that caused the loader to stick).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
 
   if (!isVisible || !settings.enabled) return null;
 
@@ -89,8 +98,10 @@ export const PageLoader = () => {
         return 'animate-pulse-logo';
       case 'float':
         return 'animate-logo-float';
+      case 'spin':
+        return 'animate-logo-spin';
       default:
-        return '';
+        return 'animate-pulse-logo';
     }
   };
 
@@ -99,35 +110,44 @@ export const PageLoader = () => {
       className={`fixed inset-0 z-[100] flex items-center justify-center transition-opacity duration-300 ${
         isLoading ? "opacity-100" : "opacity-0"
       }`}
-      style={{ 
+      style={{
         backgroundColor: settings.backgroundColor || 'hsl(var(--background))'
       }}
     >
       <div className="flex flex-col items-center gap-6">
         {/* Animated Logo */}
         {settings.showLogo && (
-          <div className="relative">
-            {/* Always show logo image - never show text fallback */}
+          <div className="relative flex items-center justify-center">
+            {/* Orbit ring */}
+            <div
+              className="absolute rounded-full border-2 border-primary/20 border-t-primary/80 animate-logo-orbit"
+              style={{ width: 'calc(100% + 34px)', height: 'calc(100% + 34px)' }}
+              aria-hidden="true"
+            />
+            <div
+              className="absolute rounded-full border border-primary/10 border-b-primary/50 animate-logo-orbit-reverse"
+              style={{ width: 'calc(100% + 58px)', height: 'calc(100% + 58px)' }}
+              aria-hidden="true"
+            />
+
             <img
-              src={displayLogoUrl || "https://dsuvcvbtxdftlbhuvsnv.supabase.co/storage/v1/object/public/site-assets/loading/loading-logo-1767101147927.png"}
+              src={displayLogoUrl || brandLogo}
               alt={siteName}
-              className={`object-contain ${getAnimationClass()} ${
+              className={`relative z-10 object-contain ${getAnimationClass()} ${
                 settings.logoSize === 'small' ? 'h-10 sm:h-12 max-w-[120px]' :
                 settings.logoSize === 'large' ? 'h-20 sm:h-28 max-w-[280px]' :
                 settings.logoSize === 'xlarge' ? 'h-28 sm:h-36 max-w-[360px]' :
                 'h-16 sm:h-20 max-w-[200px]'
               }`}
             />
-            
+
             {/* Glow effect behind logo */}
-            {settings.animationType === 'pulse' && (
-              <div className="absolute inset-0 -z-10 blur-2xl opacity-50">
-                <div 
-                  className="w-full h-full rounded-full animate-pulse-slow" 
-                  style={{ backgroundColor: settings.glowColor || 'hsl(var(--primary) / 0.3)' }}
-                />
-              </div>
-            )}
+            <div className="absolute inset-0 -z-0 blur-2xl opacity-60 pointer-events-none" aria-hidden="true">
+              <div
+                className="w-full h-full rounded-full animate-pulse-slow"
+                style={{ backgroundColor: settings.glowColor || 'hsl(var(--primary) / 0.35)' }}
+              />
+            </div>
           </div>
         )}
 
