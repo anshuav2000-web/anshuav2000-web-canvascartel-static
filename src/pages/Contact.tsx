@@ -8,6 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { z } from "zod";
 import { useSiteContent, ContactContent, defaultContactContent } from "@/hooks/useSiteContent";
 import { supabase } from "@/integrations/supabase/client";
+import { LeadSuccessPopup } from "@/components/contact/LeadSuccessPopup";
 
 const contactSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(100, "Name must be less than 100 characters"),
@@ -44,6 +45,12 @@ const Contact = () => {
   const [honeypot, setHoneypot] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [lastSubmitTime, setLastSubmitTime] = useState<number>(0);
+  const [successPopup, setSuccessPopup] = useState<{ open: boolean; name: string; serviceValue: string; serviceLabel: string }>({
+    open: false,
+    name: "",
+    serviceValue: "",
+    serviceLabel: "",
+  });
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
@@ -135,7 +142,12 @@ const Contact = () => {
       // Honeypot: silently accept without storing.
       if (honeypot) {
         setLastSubmitTime(Date.now());
-        toast({ title: "Message Sent!", description: "We'll get back to you within 24 hours." });
+        setSuccessPopup({
+          open: true,
+          name: leadData.name,
+          serviceValue: leadData.service || "",
+          serviceLabel: content.serviceOptions.find((o) => o.value === leadData.service)?.label || leadData.service || "General Enquiry",
+        });
         setFormData({ name: "", email: "", phone: "", company: "", service: "", message: "" });
         setIsSubmitting(false);
         return;
@@ -160,7 +172,12 @@ const Contact = () => {
         });
       } else {
         setLastSubmitTime(Date.now());
-        toast({ title: "Message Sent!", description: "We'll get back to you within 24 hours." });
+        setSuccessPopup({
+          open: true,
+          name: leadData.name,
+          serviceValue: leadData.service || "",
+          serviceLabel: content.serviceOptions.find((o) => o.value === leadData.service)?.label || leadData.service || "General Enquiry",
+        });
         setFormData({ name: "", email: "", phone: "", company: "", service: "", message: "" });
       }
     } catch (err) {
@@ -378,6 +395,18 @@ const Contact = () => {
           </div>
         </div>
       </section>
+
+      <LeadSuccessPopup
+        open={successPopup.open}
+        name={successPopup.name}
+        serviceValue={successPopup.serviceValue}
+        serviceLabel={successPopup.serviceLabel}
+        onClose={() => setSuccessPopup((p) => ({ ...p, open: false }))}
+        onBackToWebsite={() => {
+          setSuccessPopup((p) => ({ ...p, open: false }));
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }}
+      />
     </Layout>
   );
 };
