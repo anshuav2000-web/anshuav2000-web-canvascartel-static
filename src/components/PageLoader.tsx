@@ -18,9 +18,7 @@ export const PageLoader = () => {
   const { data: branding } = useSiteContent<BrandingContent>('branding');
   const { data: loadingSettings } = useSiteContent<LoadingPageContent>('loading-page');
   
-  // Track previous path to prevent double-render on same route
-  const prevPathRef = useRef<string | null>(null);
-  const isInitialMount = useRef(true);
+  const hasShownRef = useRef(false);
   
   const siteName = branding?.siteName || defaultBrandingContent.siteName;
   const settings = loadingSettings || defaultLoadingPageContent;
@@ -54,41 +52,41 @@ export const PageLoader = () => {
   }, [settings.enabled]);
 
   useEffect(() => {
-    // Don't show loader if disabled
+    // Show only once on initial app load. Never re-show on route changes.
     if (!settings.enabled) return;
+    if (hasShownRef.current) return;
+    hasShownRef.current = true;
 
-    // Skip if the path hasn't actually changed (prevents double render)
-    if (!isInitialMount.current && prevPathRef.current === location.pathname) {
-      return;
-    }
+    const duration = Number.isFinite(Number(settings.duration))
+      ? Number(settings.duration)
+      : defaultLoadingPageContent.duration;
+    const safeDuration = Math.min(Math.max(duration, 0), 3000);
 
-    isInitialMount.current = false;
-    prevPathRef.current = location.pathname;
-
-    const duration = Number.isFinite(settings.duration) ? Number(settings.duration) : defaultLoadingPageContent.duration;
-
-    // Show loader on initial load and route changes
     setIsLoading(true);
     setIsVisible(true);
 
-    // Hide loader after configured duration
     const timer = window.setTimeout(() => {
       setIsLoading(false);
-    }, duration);
+    }, safeDuration);
 
-    // Remove from DOM after animation
     const hideTimer = window.setTimeout(() => {
       setIsVisible(false);
-    }, duration + 200);
+    }, safeDuration + 200);
+
+    // Hard safety: never allow the overlay to block the app indefinitely.
+    const failSafeTimer = window.setTimeout(() => {
+      setIsLoading(false);
+      setIsVisible(false);
+    }, 4000);
 
     return () => {
       window.clearTimeout(timer);
       window.clearTimeout(hideTimer);
+      window.clearTimeout(failSafeTimer);
     };
-    // Intentionally keyed only by pathname: site_content settings load async and
-    // must not clear the hide timers mid-flight (that caused the loader to stick).
+    // Intentionally run once on mount: do not re-trigger on route/settings changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.pathname]);
+  }, []);
 
   if (!isVisible || !settings.enabled) return null;
 
