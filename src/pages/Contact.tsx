@@ -1,14 +1,13 @@
-import { Layout } from "@/components/layout/Layout";
+﻿import { Layout } from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Mail, Phone, MapPin, Send, MessageSquare } from "lucide-react";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
-import { supabase } from "@/integrations/supabase/client";
 import { z } from "zod";
 import { useSiteContent, ContactContent, defaultContactContent } from "@/hooks/useSiteContent";
-import { useWebhook } from "@/hooks/useWebhook";
+import { supabase } from "@/integrations/supabase/client";
 
 const contactSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(100, "Name must be less than 100 characters"),
@@ -32,7 +31,6 @@ const iconMap: { [key: string]: React.ComponentType<{ className?: string }> } = 
 const Contact = () => {
   const { toast } = useToast();
   const { data: contentData } = useSiteContent<ContactContent>('contact');
-  const { sendToWebhook } = useWebhook();
   const content = contentData || defaultContactContent;
 
   const [formData, setFormData] = useState({
@@ -131,51 +129,117 @@ const Contact = () => {
       message: formData.message.trim(),
     };
 
-    const { error } = await supabase.from("leads").insert(leadData);
-
-    if (error) {
-      toast({
-        title: "Error",
-        description: "Failed to send message. Please try again.",
-        variant: "destructive",
-      });
-    } else {
-      setLastSubmitTime(Date.now());
-      toast({
-        title: "Message Sent!",
-        description: "We'll get back to you within 24 hours.",
-      });
-
-      // Send data to webhook (n8n)
-      sendToWebhook(leadData, window.location.href).then((result) => {
-        if (!result.success) {
-          console.error('Webhook failed:', result.error);
-        }
-      });
-
-      // Send email notification if admin email is configured
-      if (content.adminNotificationEmail) {
-        supabase.functions.invoke('send-lead-notification', {
-          body: {
-            ...leadData,
-            adminEmail: content.adminNotificationEmail,
-          },
-        }).then((response) => {
-          if (response.error) {
-            console.error('Email notification failed:', response.error);
-          } else {
-            console.log('Email notifications sent successfully');
-          }
+    // Submission: prefer the Edge Function (rate limiting/notifications) and
+    // fall back to a direct leads insert when the function is unavailable.
+    try {
+      // Honeypot: silently accept without storing.
+      if (honeypot) {
+        setLastSubmitTime(Date.now());
+        toast({
+          title: "Message Sent!",
+          description: "We'll get back to you within 24 hours.",
         });
+        setFormData({ name: "", email: "", phone: "", company: "", service: "", message: "" });
+        setIsSubmitting(false);
+        return;
       }
 
-      setFormData({
-        name: "",
-        email: "",
-        phone: "",
-        company: "",
-        service: "",
-        message: "",
+      let accepted = false;
+      let validationMessage: string | null = null;
+      let rateLimited = false;
+
+      // 1) Try Edge Function
+      try {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 20000);
+        let res: Response | null = null;
+        try {
+          res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/submit-inquiry`, {
+            method: "POST",
+            headers: {
+              apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              honeypot,
+              ...leadData,
+              source: "contact",
+              page_url: window.location.href,
+            }),
+            signal: controller.signal,
+          });
+        } finally {
+          window.clearTimeout(timeout);
+        }
+
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success) {
+          accepted = true;
+        } else {
+          const code: string | undefined = data?.error?.code;
+          if (res.status === 429 || code === "rate_limited") {
+            rateLimited = true;
+          } else if (res.status === 400 || res.status === 422 || code === "invalid_request" || code === "invalid_json") {
+            validationMessage = data?.error?.message || "Please check your details and try again.";
+          }
+          // Other server errors fall through to direct insert fallback.
+        }
+      } catch {
+        // Network/function error: fall through to direct insert fallback.
+      }
+
+      // 2) Fallback: direct insert into leads (RLS allows public insert)
+      if (!accepted && !rateLimited && !validationMessage) {
+        const { error: insertError } = await supabase.from("leads").insert({
+          name: leadData.name,
+          email: leadData.email,
+          phone: leadData.phone,
+          company: leadData.company,
+          service: leadData.service,
+          message: leadData.message,
+          status: "new",
+        });
+        if (!insertError) {
+          accepted = true;
+        } else {
+          console.error("Lead insert fallback failed:", insertError.message);
+        }
+      }
+
+      if (accepted) {
+        setLastSubmitTime(Date.now());
+        toast({
+          title: "Message Sent!",
+          description: "We'll get back to you within 24 hours.",
+        });
+        setFormData({ name: "", email: "", phone: "", company: "", service: "", message: "" });
+      } else if (rateLimited) {
+        toast({
+          title: "Please wait",
+          description: "Too many submissions were attempted. Please wait a bit and try again.",
+          variant: "destructive",
+        });
+      } else if (validationMessage) {
+        toast({
+          title: "Could not send message",
+          description: validationMessage,
+          variant: "destructive",
+        });
+      } else {
+        toast({
+          title: "Message not sent",
+          description: "The server could not accept your message right now. Please try again in a moment.",
+          variant: "destructive",
+        });
+      }
+    } catch (err) {
+      const aborted = err instanceof DOMException && err.name === "AbortError";
+      toast({
+        title: aborted ? "Request timed out" : "Network error",
+        description: aborted
+          ? "The request took too long. Please check your connection and try again."
+          : "Could not reach the server. Please check your connection and try again.",
+        variant: "destructive",
       });
     }
     setIsSubmitting(false);
@@ -207,9 +271,9 @@ const Contact = () => {
       </section>
 
       {/* Contact Content */}
-      <section className="py-20 bg-background">
+      <section className="py-16 sm:py-20 bg-background">
         <div className="container mx-auto px-4">
-          <div className="grid lg:grid-cols-5 gap-12">
+          <div className="grid lg:grid-cols-5 gap-10 lg:gap-12">
             {/* Contact Info */}
             <div className="lg:col-span-2 space-y-8">
               <div>
@@ -231,7 +295,7 @@ const Contact = () => {
                       </div>
                       <div>
                         <h4 className="font-semibold mb-1">{item.title}</h4>
-                        <p className="text-muted-foreground">{item.value}</p>
+                        <p className="text-muted-foreground break-words">{item.value}</p>
                       </div>
                     </div>
                   );
@@ -254,7 +318,7 @@ const Contact = () => {
 
             {/* Contact Form */}
             <div className="lg:col-span-3">
-              <div className="p-8 md:p-10 rounded-3xl bg-gradient-card border border-border/50 hover-lift transition-all duration-300">
+              <div className="p-5 sm:p-8 md:p-10 rounded-3xl bg-gradient-card border border-border/50 hover-lift transition-all duration-300">
                 <h3 className="text-xl font-display font-bold mb-6">
                   {content.formTitle}
                 </h3>
